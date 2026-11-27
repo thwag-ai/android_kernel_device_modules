@@ -911,3 +911,7 @@ CONFIG_MTK_GAME=m
 # CONFIG_WIFI_GPIO is not set
 CONFIG_MI_T1_CHIP=m
 CONFIG_MTK_PELT_HINT=m
+
+# KernelSU + SUSFS (built into the kernel)
+CONFIG_KSU=y
+CONFIG_KSU_SUSFS=y
