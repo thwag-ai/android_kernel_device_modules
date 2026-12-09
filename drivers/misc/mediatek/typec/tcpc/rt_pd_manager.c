@@ -642,9 +642,20 @@ static int tcpc_typec_port_type_set(struct typec_port *port,
 
 	switch (type) {
 	case TYPEC_PORT_SNK:
-		if (as_sink)
-			return 0;
-		break;
+		/*
+		 * A port type is a state, not a one-shot role swap.
+		 *
+		 * MTK implements SNK as a single tcpm_typec_role_swap(), so a DRP state
+		 * machine toggles straight back to source on the next attach: writing
+		 * sink stops VBUS for about two seconds and then a device plugged into
+		 * the port charges from the phone again. Measured on dash with
+		 * /sys/class/typec/port0/port_type and voltage_now.
+		 *
+		 * Force the state machine to sink instead. The default stays DRP,
+		 * because that is the branch below and nothing writes SNK unless
+		 * userspace asks for it.
+		 */
+		return tcpm_typec_change_role(rpmd->tcpc[idx], TYPEC_ROLE_SNK);
 	case TYPEC_PORT_SRC:
 		if (!as_sink)
 			return 0;
