@@ -448,11 +448,26 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 		}
 		usb_get_property(USB_PROP_TYPEC_CC_TOGGLE_18W, &rev_chg_cc_toggle);
 		mca_log_err("reverse_chg_cc_toggle = %d\n", rev_chg_cc_toggle);
-		if (!rev_chg_cc_toggle)
+		if (!rev_chg_cc_toggle) {
+			/*
+			 * Do not restore the default role over a sink request.
+			 *
+			 * role_def is DRP, so restoring it makes the port present Rp
+			 * again and source: measured on dash, a sink request held VBUS
+			 * down for 371 to 434 ms and then the port sourced for the whole
+			 * 30 s window. A role a user asked for is a state; writing "dual"
+			 * clears it by changing the role to DRP explicitly.
+			 */
+			if (noti->wd0_state.wd0 &&
+			    rpmd->tcpc[idx]->typec_role_new == TYPEC_ROLE_SNK) {
+				dev_info(rpmd->dev, "wd0: keep sink role, no restore\n");
+				break;
+			}
 			tcpm_typec_change_role_postpone(rpmd->tcpc[idx],
 							noti->wd0_state.wd0 ?
 							rpmd->role_def[idx] :
 							TYPEC_ROLE_SNK, true);
+		}
 		break;
 	case TCP_NOTIFY_PS_CHANGE:
 		dev_dbg(rpmd->dev, "%s vbus_level = %d\n",
