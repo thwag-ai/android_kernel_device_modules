@@ -654,7 +654,23 @@ static int tcpc_typec_port_type_set(struct typec_port *port,
 		 * Force the state machine to sink instead. The default stays DRP,
 		 * because that is the branch below and nothing writes SNK unless
 		 * userspace asks for it.
+		 *
+		 * The role change alone is not enough: the source path stays latched.
+		 * Measured with a sink attached and the switch off, 84 samples over
+		 * 30 s: typec_mode "Nothing attached", otg_enable 1, VBUS 4.999 V at
+		 * 1.09 A, unchanged for the whole window. The state machine does have
+		 * a VBUS cut in typec_unattached_power_entry(), but it runs only when
+		 * typec_power_ctrl is set, and that gate is evidently not set here.
+		 *
+		 * CONFIG_TYPEC_USE_DIS_VBUS_CTRL is 0 on this tree, so the call below
+		 * ends in tcpci_source_vbus(..., TCP_VBUS_CTRL_REMOVE, 0, 0) and
+		 * notifies TCP_NOTIFY_SOURCE_VBUS with 0 mV; that is what lets
+		 * extcon-mtk-usb drop the otg regulator. Cut VBUS first, then hand the
+		 * port over, so the state machine cannot re-present Rp with the boost
+		 * still up.
 		 */
+		tcpci_disable_vbus_control(rpmd->tcpc[idx]);
+		dev_info(rpmd->dev, "sink: cut source vbus\n");
 		return tcpm_typec_change_role(rpmd->tcpc[idx], TYPEC_ROLE_SNK);
 	case TYPEC_PORT_SRC:
 		if (!as_sink)
