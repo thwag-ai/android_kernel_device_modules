@@ -551,6 +551,15 @@ if __name__ == "__main__":
     start_time = datetime.datetime.now()
     curr_path = os.path.dirname(os.path.abspath(__file__))
     croot, options = getExecuteOptions(sys.argv[1:])
+    # The comparison needs the Google GKI vmlinux as its reference. When it is
+    # absent the dwarfdump output is empty and splitlines()[0] used to raise
+    # IndexError, which fails a build whose artifacts are complete and correct.
+    # Say so and skip; the protected-export gate for this tree is
+    # scripts/module-abi-check.py against abi_gki_protected_exports_aarch64.
+    if not os.path.isfile(options.google_vmlinux):
+        print("gki_checker: the Google GKI reference " + options.google_vmlinux
+              + " is not present, so the GKI symbol comparison cannot run. Skipped.")
+        sys.exit(0)
     options.checker_out = os.path.abspath(options.checker_out)+'/'
     #options.ACK_SHA = get_sha(options.google_vmlinux)
     if options.tool_chain == "":
