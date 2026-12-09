@@ -7966,11 +7966,21 @@ static void monitor_reverse_chg_func(struct work_struct *work)
 			BC_pdos = true;
 		}
 	} else if ((rev_quick_chg || (gm->rev_cable_boostable && gm->rev_cable_boosted)) && !gm->rqc_condition_status) {
-		gm->reverse_quick_charge = 0;
+		/*
+		 * No partner yet, so drop the advertised PDO - but keep the request.
+		 *
+		 * Clearing reverse_quick_charge here made the wish disappear for good:
+		 * rev_quick_chg is read once per cycle, so every later iteration saw 0
+		 * and the 9 V branch could never fire again. The user had to switch the
+		 * tier off and on after plugging the sink in - measured on dash with a
+		 * second phone, reverse_quick_charge read back 0 while revchg_bcl was 1.
+		 */
 		gm->rev_cable_boosted = 0;
-		mca_log_err("monitor reverse chg turn off\n");
-		new_pdo = 0;
-		BC_pdos = true;
+		if (gm->last_pdo_valid && gm->last_pdo != 0) {
+			mca_log_err("monitor reverse chg: no partner, pdo off, request kept\n");
+			new_pdo = 0;
+			BC_pdos = true;
+		}
 	}
 
 	if (bcl_uevent_report) {
