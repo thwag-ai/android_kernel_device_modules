@@ -361,8 +361,11 @@ static int mtk_usb_extcon_set_vbus(struct mtk_extcon_info *extcon,
 	int typec_port0 = 0;
 #endif
 	if (extcon->support_quick_revchg) {
+		int revchg_15v_ok = 0;
+
 		usb_get_property(USB_PROP_TYPEC_IS_IPHONE17_SERIES, &is_iphone17_series);
-		if (is_iphone17_series) {
+		usb_get_property(USB_PROP_TYPEC_REVCHG_15V_OK, &revchg_15v_ok);
+		if (is_iphone17_series || revchg_15v_ok) {
 			set_rev_cp_mode = SC8561_REVERSE_1_4_CONVERTER_MODE;
 		} else {
 			set_rev_cp_mode = SC8561_REVERSE_1_2_CONVERTER_MODE;
