@@ -1106,6 +1106,7 @@ struct mtk_charger {
 	int pd_pid_bcd;
 	struct delayed_work sic_mode_report_work;
 	u32 last_pdo;
+	u32 last_pdo2;
 	bool last_pdo_valid;
 	int rqc_blocked;
 	int last_rqc_blocked;
@@ -1333,6 +1334,7 @@ enum usb_property {
 	USB_PROP_TYPEC_IS_IPHONE17_SERIES,
 	USB_PROP_TYPEC_SWAP_COUNT,
 	USB_PROP_TYPEC_REVCBL_SWAP_STAT,
+	USB_PROP_TYPEC_REVCHG_15V_OK,
 };
 
 enum wls_property {
