@@ -6342,7 +6342,13 @@ static int rev_cable_check_set(struct mtk_charger *gm,
 		gm->last_rqc_blocked = 0;
 		gm->last_rqc_status = 0;
 		gm->rev_cable_boosted = 0;
-		gm->reverse_quick_charge = 0;
+		/*
+	 * reverse_quick_charge stays. Clearing it here wiped the user's request
+	 * whenever the port renegotiated, which is exactly what a switch-on does:
+	 * measured 2026-12-11, the init rule wrote bcl=1 and rqc=1, this kworker
+	 * ran right after the role change and rqc read back 0. The request is
+	 * userspace's; whether it is applied is decided by rqc_status_check.
+	 */
 	}
 
 	return 0;
