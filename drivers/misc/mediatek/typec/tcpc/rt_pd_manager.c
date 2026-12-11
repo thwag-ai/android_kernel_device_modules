@@ -688,9 +688,15 @@ static int tcpc_typec_port_type_set(struct typec_port *port,
 		dev_info(rpmd->dev, "sink: cut source vbus\n");
 		return tcpm_typec_change_role(rpmd->tcpc[idx], TYPEC_ROLE_SNK);
 	case TYPEC_PORT_SRC:
-		if (!as_sink)
-			return 0;
-		break;
+		/*
+		 * Try.SRC is a state, not a swap. It presents Rd first, so a real
+		 * charger is still detected and the phone charges from it, and only
+		 * then offers Rp to become the source. tcpm_typec_role_swap() would
+		 * start with tcpm_check_typec_attached() and fail on an idle port -
+		 * measured on dash: writing source with nothing plugged in returned
+		 * EAGAIN ("Unable to write file contents: Try again").
+		 */
+		return tcpm_typec_change_role(rpmd->tcpc[idx], TYPEC_ROLE_TRY_SRC);
 	case TYPEC_PORT_DRP:
 		if (rpmd->typec_caps[idx].prefer_role == TYPEC_SOURCE)
 			typec_role = TYPEC_ROLE_TRY_SRC;
@@ -703,7 +709,6 @@ static int tcpc_typec_port_type_set(struct typec_port *port,
 		return 0;
 	}
 
-	return tcpm_typec_role_swap(rpmd->tcpc[idx]);
 }
 
 static const struct typec_operations tcpc_typec_ops = {
