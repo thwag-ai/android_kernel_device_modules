@@ -3671,7 +3671,17 @@ static int mtk_charger_plug_out(struct mtk_charger *info)
 	info->reduce_cv_valid_cnt = 0;
 	info->reduce_cv_cfg_type = 0;
 	info->wait_ibus_check = false;
-	info->reverse_quick_charge = 0;
+	/*
+	 * Keep the userspace request across plug-out.
+	 *
+	 * The role change that a switch-on triggers renegotiates the port, and
+	 * that renegotiation runs through this path. Clearing the request here
+	 * wiped the wish in the same second the init rule set it: measured on
+	 * dash, the node read back 0 while revchg_bcl stayed 1, and writing it by
+	 * hand afterwards stuck. Nothing becomes unsafe, because the request is
+	 * only applied when rqc_status_check agrees (partner present, SoC above
+	 * 30 percent, board below 40 C, no burn flag).
+	 */
 	mca_charge_mievent_set_state(MIEVENT_STATE_PLUG, 0);
 #ifdef CONFIG_SUPPORT_DUAL_BATTERY
 	info->dual_vbat_diff_flag = false;
@@ -5933,23 +5943,50 @@ bool is_rev_cable_boostable(struct mtk_charger *gm)
 	return rev_cable_decision(gm, &info);
 }
 
+#define REVCHG_15V_MAX_MV 15750 /* 15 V + 5 % */
+
+static bool revchg_15v_ok(struct mtk_charger *gm)
+{
+	int vbat;
+
+	if (!gm)
+		return false;
+	vbat = get_battery_voltage(gm);
+	if (vbat <= 0)
+		return false;
+	return (vbat * 4) <= REVCHG_15V_MAX_MV;
+}
+
 static void xm_set_reverse_chg_pdo(struct mtk_charger *gm,
 				struct tcpc_device *tcpc,
 				u32 new_pdo)
 {
 	struct tcpm_power_cap cap;
+	u32 second_pdo;
 
 	if (!tcpc) {
 		mca_log_err("null tcpc\n");
 		return;
 	}
 
-	if (gm->last_pdo_valid && gm->last_pdo == new_pdo) {
-		mca_log_err("same PDO=0x%08x, skip\n", new_pdo);
+	/*
+	 * The 9 V tier is the base. Offer 15 V next to it whenever the charge
+	 * pump can reach it, so a sink that cannot take 15 V still gets 9 V
+	 * instead of falling back to 5 V.
+	 */
+	second_pdo = 0;
+	if (new_pdo && new_pdo != 0x0004b032 && new_pdo != 0x0004b0b4 &&
+	    revchg_15v_ok(gm))
+		second_pdo = gm->screen_status ? 0x0004b032 : 0x0004b0b4;
+
+	if (gm->last_pdo_valid && gm->last_pdo == new_pdo &&
+	    gm->last_pdo2 == second_pdo) {
+		mca_log_err("same PDO=0x%08x/0x%08x, skip\n", new_pdo, second_pdo);
 		return;
 	}
 
 	gm->last_pdo = new_pdo;
+	gm->last_pdo2 = second_pdo;
 	gm->last_pdo_valid = true;
 
 	tcpm_inquire_pd_local_source_cap(tcpc, &cap);
@@ -5962,13 +5999,23 @@ static void xm_set_reverse_chg_pdo(struct mtk_charger *gm,
 		gm->rev_cable_boosted = 0;
 		mca_log_err("clear PDO\n");
 	} else {
-		cap.cnt = 2;
 		cap.pdos[1] = new_pdo;
+		cap.pdos[2] = second_pdo;
+		cap.cnt = second_pdo ? 3 : 2;
 		tcpm_set_pd_local_source_cap(tcpc, &cap);
 		tcpm_dpm_pd_soft_reset(tcpc, NULL);
-		mca_log_err("apply PDO=0x%08x\n", new_pdo);
+		mca_log_err("apply PDO=0x%08x/0x%08x cnt=%d\n",
+			    new_pdo, second_pdo, cap.cnt);
 	}
 }
+
+/*
+ * The 1:4 converter produces 4 x the cell voltage, and a 15 V PDO carries
+ * +/-5 %, so 15.75 V is the ceiling. Above it the sink gets more than it asked
+ * for and its over-voltage protection trips. The tier therefore follows the
+ * battery, not the identity of the attached device - a PD sink only receives a
+ * PDO it requests, so its request is proof enough that it can take 15 V.
+ */
 
 static u32 vary_pdo_by_vendor(struct mtk_charger *gm)
 {
@@ -5988,9 +6035,10 @@ static u32 vary_pdo_by_vendor(struct mtk_charger *gm)
 			mca_log_err("screen is on, xiaomi and 3rd-party RQC BC 9v/1a pdos");
 		}
 	} else {
-		if (is_iphone17_series) {
+		if (is_iphone17_series || revchg_15v_ok(gm)) {
 			new_pdo = 0x0004b0b4; /* 15v1.8a */
-			mca_log_err("screen is off, apple 17 RQC BC 15v/1.8a pdos");
+			mca_log_err("screen is off, 15v/1.8a pdos (iphone17=%d, vbat_ok=%d)",
+				is_iphone17_series, revchg_15v_ok(gm));
 		} else if (pd_svid == USB_PD_MI_SVID) {
 			new_pdo = 0x0002d12c; /* 9v3a */
 			mca_log_err("screen is off, xiaomi RQC BC 9v/3a pdos");
@@ -6425,6 +6473,14 @@ static int pd_pid_bcd_set(struct mtk_charger *gm,
 	return 0;
 }
 
+
+static int revchg_15v_ok_get(struct mtk_charger *gm,
+	struct mtk_usb_sysfs_field_info *attr,
+	int *val)
+{
+	*val = revchg_15v_ok(gm) ? 1 : 0;
+	return 0;
+}
 
 static int is_iphone17_series_get(struct mtk_charger *gm,
 	struct mtk_usb_sysfs_field_info *attr,
@@ -7659,6 +7715,7 @@ static struct mtk_usb_sysfs_field_info usb_sysfs_field_tbl[] = {
 	USB_SYSFS_FIELD_RW(rev_cable_check, USB_PROP_TYPEC_REV_CABLE_CHECK),
 	USB_SYSFS_FIELD_RW(pd_pid_bcd, USB_PROP_TYPEC_PD_PID_BCD),
 	USB_SYSFS_FIELD_RO(is_iphone17_series, USB_PROP_TYPEC_IS_IPHONE17_SERIES),
+	USB_SYSFS_FIELD_RO(revchg_15v_ok, USB_PROP_TYPEC_REVCHG_15V_OK),
 	USB_SYSFS_FIELD_RW(swap_count, USB_PROP_TYPEC_SWAP_COUNT),
 	USB_SYSFS_FIELD_RO(revcbl_swap_stat, USB_PROP_TYPEC_REVCBL_SWAP_STAT),
 };
